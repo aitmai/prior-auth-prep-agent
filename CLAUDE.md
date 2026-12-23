@@ -32,7 +32,7 @@ python db/retention_job.py --days 2555
 python db/retention_job.py --days 2555 --confirm   # actually deletes
 ```
 
-There is no test suite and no lint config in this repo currently.
+Run the offline test suite with `pytest -q`. There is no lint config in this repo currently.
 
 `.env` needs `DATABASE_URL`, `ANTHROPIC_API_KEY`, `SECRET_KEY`; optional `ANTHROPIC_MODEL` (default `claude-sonnet-5`) and `ALLOW_DEMO_LOGIN` (default `false` — never `true` outside local dev, it's a full auth bypass, see risk #13 in `docs/compliance/hipaa_risk_assessment.md`).
 
@@ -51,7 +51,7 @@ pending -> extracting -> policy_check -> draft_ready -> needs_review -> escalate
 ```
 A case enters at `pending` via `routes/cases.py: new_case()` (optionally pre-filled from a `scheduled_appointments` row — a mock stand-in for a real EHR/scheduling hook, still Phase 3 of `REAL_WORLD_DESIGN_PLAN.md`). Editing a case (`edit_case()`) is only allowed while `status='pending'`, since extraction/policy-check/draft would reference stale data otherwise.
 
-**Pipeline orchestration is plain Python, not LLM judgment.** `agents/pipeline.py: run_pipeline(case_id)` is the *only* place that calls the three agents in sequence and advances status. It is human-triggered (POST `/case/<id>/process`), never automatic on case creation. Any failure — missing chart note, malformed/empty agent JSON, no matching policy rows for the payer/category, a failed policy rule, or a raised exception — routes the case to `escalated` via a single `_escalate()` helper, never a silent failure or crash. `agents/policy_check_agent.py: any_rule_failed()` is the deterministic gate the pipeline trusts, not model confidence or free text.
+**Pipeline orchestration is plain Python, not LLM judgment.** `agents/pipeline.py: run_pipeline(case_id)` is the *only* place that calls the three agents in sequence and advances status. It is human-triggered (POST `/case/<id>/process`), never automatic on case creation, and only runs while the case is `pending`. Any failure — missing chart note, malformed/empty agent JSON, no matching policy rows for the payer/category, a failed policy rule, incomplete policy-agent output, or a raised exception — routes the case to `escalated` via a single `_escalate()` helper, never a silent failure or crash. `agents/policy_gate.py: evaluate_policy_check()` is the deterministic gate the pipeline trusts: every expected rule must come back with a real boolean, not a partial list or a truthy string.
 
 **Three narrow agents, not one chained mega-prompt** (`agents/extraction_agent.py`, `policy_check_agent.py`, `draft_agent.py`), each independently testable:
 - `extraction_agent.extract_fields()` — chart note text → structured fields, JSON array

@@ -177,6 +177,32 @@ def run():
          "therapy per plan step-therapy policy."),
     )
 
+    # D. Nguyen is seeded as needs_review, so the demo queue has a second
+    # reviewable case. Submit now requires a draft and passing policy
+    # results, so those rows have to exist here too.
+    nguyen_id = case_ids["D. Nguyen"]
+    cur.execute(
+        """INSERT INTO extracted_fields (case_id, field_name, field_value, source_note)
+           VALUES (%s, %s, %s, %s)""",
+        (nguyen_id, "Clinical indication",
+         "Unspecified abdominal pain, ACR-consistent contrast CT request",
+         "Referral order"),
+    )
+    cur.execute(
+        """INSERT INTO policy_check_results (case_id, policy_id, passed, notes)
+           VALUES (%s, %s, %s, %s)""",
+        (nguyen_id, policy_ids[("UnitedHealthcare", "imaging_ct", "clinical_justification")],
+         True, "Documented indication is consistent with ACR criteria."),
+    )
+    cur.execute(
+        """INSERT INTO drafts (case_id, version, draft_text)
+           VALUES (%s, 1, %s)""",
+        (nguyen_id,
+         "Requesting prior authorization for contrast CT abdomen for member "
+         "D. Nguyen, dx R10.9. Clinical indication is documented and consistent "
+         "with ACR appropriateness criteria for contrast CT."),
+    )
+
     # ---- a denied case with an active appeal window --------------------------
     brooks_id = case_ids["S. Brooks"]
     cur.execute(

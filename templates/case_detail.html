@@ -154,7 +154,11 @@
     </div>
     {% elif case.status in ['approved', 'denied', 'closed'] %}
     <p style="color:var(--text-muted);font-size:13px;">No further action — case is {{ case.status }}.</p>
-    {% else %}
+    {% elif case.status == 'escalated' %}
+    <p style="color:var(--text-muted);font-size:13px;">This case was escalated and cannot be submitted until a reviewer resolves the issue.</p>
+    {% elif case.status in ['extracting', 'policy_check'] %}
+    <p style="color:var(--text-muted);font-size:13px;">Pipeline is running. Refresh this page when it finishes.</p>
+    {% elif case.status in ['draft_ready', 'needs_review'] %}
     <div class="actions">
       <form method="post" action="{{ url_for('cases.approve_and_submit', case_id=case.id) }}" style="flex:1;">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -165,6 +169,8 @@
         <button type="submit" class="btn-danger" style="width:100%;">Escalate</button>
       </form>
     </div>
+    {% else %}
+    <p style="color:var(--text-muted);font-size:13px;">No submit action is available for status {{ case.status }}.</p>
     {% endif %}
   </div>
 </div>

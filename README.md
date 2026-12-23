@@ -46,6 +46,10 @@ Flask · PostgreSQL · Anthropic Claude API · Render
    ```
    flask --app app run --debug
    ```
+   Tests (no database or Claude key required):
+   ```
+   pytest -q
+   ```
 7. Visit `http://localhost:5000` — you'll land on the login page. Log in
    with one of the demo accounts below, or set `ALLOW_DEMO_LOGIN=true` in
    `.env` for a one-click "Test without login" button (local dev only —

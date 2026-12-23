@@ -3,6 +3,11 @@ from flask_login import current_user, login_required
 
 from db.connection import query
 from agents.pipeline import run_pipeline
+from agents.lifecycle import (
+    can_transition,
+    illegal_transition_message,
+    submission_blockers,
+)
 
 cases_bp = Blueprint("cases", __name__)
 
@@ -49,6 +54,24 @@ def _payer_and_category_options():
     payers = sorted({k["payer_name"] for k in known})
     categories = sorted({k["service_category"] for k in known})
     return payers, categories
+
+
+def _load_case(case_id):
+    rows = query("SELECT * FROM cases WHERE id = %s", (case_id,))
+    return rows[0] if rows else None
+
+
+def _guard_action(case_id, action):
+    """Return (case, error_response). error_response is a redirect if the
+    action is not allowed for the case's current status."""
+    case = _load_case(case_id)
+    if case is None:
+        flash("Case not found.")
+        return None, redirect(url_for("cases.queue"))
+    if not can_transition(action, case["status"]):
+        flash(illegal_transition_message(action, case["status"]))
+        return case, redirect(url_for("cases.case_detail", case_id=case_id))
+    return case, None
 
 
 def _case_form_context(**overrides):
@@ -152,14 +175,9 @@ def edit_case(case_id):
     """Editing is only offered while a case is 'pending' — once extraction/
     policy check/draft exist, they'd reference stale data if the case's
     core facts changed underneath them."""
-    rows = query("SELECT * FROM cases WHERE id = %s", (case_id,))
-    if not rows:
-        flash("Case not found.")
-        return redirect(url_for("cases.queue"))
-    case = rows[0]
-    if case["status"] != "pending":
-        flash("Case can only be edited while pending.")
-        return redirect(url_for("cases.case_detail", case_id=case_id))
+    case, error = _guard_action(case_id, "edit_case")
+    if error:
+        return error
 
     if request.method == "POST":
         patient_name = request.form.get("patient_name", "").strip()
@@ -270,6 +288,9 @@ def case_detail(case_id):
 def process_case(case_id):
     """Runs a pending case through extraction -> policy check -> draft.
     Deterministic escalation on any failure; see agents/pipeline.py."""
+    case, error = _guard_action(case_id, "process")
+    if error:
+        return error
     result = run_pipeline(case_id)
     flash(result.get("message", "Pipeline finished."))
     return redirect(url_for("cases.case_detail", case_id=case_id))
@@ -281,6 +302,9 @@ def edit_draft(case_id):
     """Saves a human-edited draft as a new version. Editing is only offered
     in the UI before submission — once approve_and_submit fires, the draft
     that was actually sent is a historical record, not something to revise."""
+    case, error = _guard_action(case_id, "edit_draft")
+    if error:
+        return error
     latest = query(
         "SELECT version FROM drafts WHERE case_id = %s ORDER BY version DESC LIMIT 1", (case_id,)
     )
@@ -307,6 +331,31 @@ def edit_draft(case_id):
 def approve_and_submit(case_id):
     """A human clicked 'approve and submit'. Nothing reaches the payer
     without this route being hit by an authenticated staff action."""
+    case = _load_case(case_id)
+    if case is None:
+        flash("Case not found.")
+        return redirect(url_for("cases.queue"))
+
+    draft_rows = query(
+        "SELECT * FROM drafts WHERE case_id = %s ORDER BY version DESC LIMIT 1", (case_id,)
+    )
+    policies = query(
+        "SELECT * FROM policies WHERE payer_name = %s AND service_category = %s",
+        (case["payer_name"], case["service_category"]),
+    )
+    policy_results = query(
+        "SELECT * FROM policy_check_results WHERE case_id = %s", (case_id,)
+    )
+    blockers = submission_blockers(
+        case,
+        draft_rows[0] if draft_rows else None,
+        policies,
+        policy_results,
+    )
+    if blockers:
+        flash("Cannot submit: " + "; ".join(blockers) + ".")
+        return redirect(url_for("cases.case_detail", case_id=case_id))
+
     query(
         "UPDATE cases SET status = 'submitted', updated_at = now() WHERE id = %s",
         (case_id,),
@@ -325,6 +374,9 @@ def approve_and_submit(case_id):
 @cases_bp.route("/case/<case_id>/escalate", methods=["POST"])
 @login_required
 def escalate(case_id):
+    case, error = _guard_action(case_id, "escalate")
+    if error:
+        return error
     query(
         "UPDATE cases SET status = 'escalated', updated_at = now() WHERE id = %s",
         (case_id,),
@@ -347,6 +399,9 @@ def record_decision(case_id):
     """Records the payer's decision on a submitted case. Approved closes the
     loop directly; denied creates the denials row that drives the existing
     resubmit/appeal UI."""
+    case, error = _guard_action(case_id, "record_decision")
+    if error:
+        return error
     decision = request.form.get("decision")
     actor = current_user.actor
     if decision == "approved":
@@ -395,6 +450,9 @@ def resolve_denial(case_id):
     """Records the final outcome of a resubmission or appeal — the step
     that was previously missing: resubmit/appeal set a path, but nothing
     ever closed the loop on what the payer ultimately decided."""
+    case, error = _guard_action(case_id, "resolve_denial")
+    if error:
+        return error
     outcome = request.form.get("outcome")
     actor = current_user.actor
     new_status = "approved" if outcome == "overturned" else "closed"
@@ -422,6 +480,9 @@ def resolve_denial(case_id):
 @cases_bp.route("/case/<case_id>/denial/resubmit", methods=["POST"])
 @login_required
 def resubmit(case_id):
+    case, error = _guard_action(case_id, "resubmit")
+    if error:
+        return error
     query(
         "UPDATE cases SET status = 'resubmit_pending', updated_at = now() WHERE id = %s",
         (case_id,),
@@ -446,6 +507,9 @@ def resubmit(case_id):
 @cases_bp.route("/case/<case_id>/denial/appeal", methods=["POST"])
 @login_required
 def file_appeal(case_id):
+    case, error = _guard_action(case_id, "appeal")
+    if error:
+        return error
     query(
         "UPDATE cases SET status = 'appeal_pending', updated_at = now() WHERE id = %s",
         (case_id,),
