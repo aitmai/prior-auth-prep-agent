@@ -11,7 +11,7 @@ Takes a scheduled appointment that requires prior authorization, runs it through
 ## Features
 
 - Three narrow, independently-testable Claude agents (extraction, policy check, draft) — not one chained mega-prompt
-- Deterministic escalation logic: any failed policy rule or missing field routes to a human, by code, not by model judgment
+- Deterministic escalation logic: any failed policy rule, or any rule the model didn't clearly answer, routes to a human, by code, not by model judgment
 - Full audit trail (`case_events`) for every agent and human action
 - Denial/appeal branch with deadline tracking
 - ROI dashboard fields (`metrics_snapshot`) baselined against published manual prior-auth time/cost figures
@@ -60,6 +60,15 @@ Created by `db/seed.py`. Throwaway passwords, local/demo use only:
 | `staff1` | `staffdemo123` | staff |
 | `supervisor1` | `supervisordemo123` | supervisor |
 | `admin1` | `admindemo123` | admin |
+
+## Running the tests
+
+```
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+No database or API key needed: the Claude call and the database are stubbed.
 
 ## Setting up DATABASE_URL
 
