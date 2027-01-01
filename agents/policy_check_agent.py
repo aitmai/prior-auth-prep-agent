@@ -3,9 +3,9 @@ Policy check agent — compares extracted fields against a payer's rules
 for this service category and returns pass/fail per rule.
 
 The LLM call reasons about whether the evidence satisfies each rule in
-plain language; the pass/fail boolean it returns is what actually drives
-the deterministic escalation branch in the pipeline, not a confidence
-score or free-text judgment.
+plain language. Its output is untrusted until policy_gate.evaluate() has
+matched it against the rules on file; that gate drives escalation, not a
+confidence score or free-text judgment.
 """
 import json
 
@@ -24,9 +24,3 @@ def check_policy(extracted_fields: list[dict], policy_rules: list[dict]) -> list
     raw = call_claude(SYSTEM_PROMPT, payload)
     result = parse_json_array(raw)
     return result if result is not None else []
-
-
-def any_rule_failed(results: list[dict]) -> bool:
-    """Deterministic gate used by the route handler to decide escalation.
-    This function — not the model — is what the pipeline trusts."""
-    return any(not r.get("passed", False) for r in results) or len(results) == 0

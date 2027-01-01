@@ -9,7 +9,8 @@ to 'escalated' rather than guessing or retrying silently.
 """
 from db.connection import query
 from agents.extraction_agent import extract_fields
-from agents.policy_check_agent import check_policy, any_rule_failed
+from agents.policy_check_agent import check_policy
+from agents.policy_gate import evaluate
 from agents.draft_agent import draft_submission
 
 
@@ -90,27 +91,18 @@ def run_pipeline(case_id):
     except Exception as e:
         return _escalate(case_id, f"agent_error: policy_check_agent raised {type(e).__name__}")
 
-    policy_by_name = {p["rule_name"]: p for p in policies}
-    for r in results:
-        policy = policy_by_name.get(r.get("rule_name"))
-        if not policy:
-            continue
+    decision = evaluate(policies, results)
+    for v in decision.verdicts:
         query(
             """INSERT INTO policy_check_results (case_id, policy_id, passed, notes)
                VALUES (%s, %s, %s, %s)""",
-            (case_id, policy["id"], bool(r.get("passed", False)), r.get("notes")),
+            (case_id, v.policy["id"], v.passed, v.notes),
             fetch=False,
         )
 
-    if any_rule_failed(results):
-        failed = [r.get("rule_name", "?") for r in results if not r.get("passed", False)]
-        reason = (
-            f"Policy check failed: {', '.join(failed)}"
-            if failed
-            else "Policy check agent returned no usable results."
-        )
-        return _escalate(case_id, reason)
-    _log(case_id, "policy_check_agent", f"All {len(results)} policy rule(s) passed")
+    if not decision.can_proceed:
+        return _escalate(case_id, decision.reason)
+    _log(case_id, "policy_check_agent", f"All {len(decision.verdicts)} policy rule(s) passed")
 
     # ---- draft ---------------------------------------------------
     _set_status(case_id, "draft_ready")
@@ -120,7 +112,7 @@ def run_pipeline(case_id):
         "diagnosis_code": case["diagnosis_code"],
         "procedure_code": case["procedure_code"],
         "extracted_fields": fields,
-        "policy_notes": [r.get("notes") for r in results],
+        "policy_notes": [v.notes for v in decision.verdicts],
     }
     try:
         draft_text = draft_submission(case_summary)

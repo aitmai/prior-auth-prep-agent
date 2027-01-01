@@ -17,14 +17,18 @@ _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$")
 
 
 def parse_json_array(text: str):
-    """Parses a JSON array from model output, tolerating markdown code
+    """Parses a JSON array of objects from model output, tolerating markdown code
     fences the model may wrap the JSON in despite being told not to.
-    Returns None on any parse failure so callers can route to escalation."""
+    Returns None on a parse failure or any other JSON shape, so callers can
+    route to escalation."""
     stripped = _FENCE_RE.sub("", text.strip())
     try:
-        return json.loads(stripped)
+        parsed = json.loads(stripped)
     except json.JSONDecodeError:
         return None
+    if not isinstance(parsed, list) or not all(isinstance(item, dict) for item in parsed):
+        return None
+    return parsed
 
 
 def call_claude(system_prompt: str, user_content: str, max_tokens: int = 1000) -> str:
